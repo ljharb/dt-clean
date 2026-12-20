@@ -34,6 +34,7 @@ const [
 	{ default: formatReport },
 	{ default: exitCode },
 	{ default: setupScripts },
+	{ default: getBefore },
 ] = await Promise.all([
 	import('pargs'),
 	import('#/getDelTa'),
@@ -41,11 +42,14 @@ const [
 	import('#/report'),
 	import('#/exitCode'),
 	import('#/setup'),
+	import('#/getBefore'),
 ]);
 
 const {
+	errors,
 	values: {
 		auto,
+		before: beforeFlag,
 		json,
 		setup,
 		update,
@@ -60,6 +64,11 @@ const {
 			default: false,
 			description: 'for a `dependencies` lifecycle script (or its `pre`/`post` hooks, or run via `npx`): apply the changes like `--update` during `npm install`, but during `npm ci` only print what would change and exit zero. Through `npx`, pipe the command into stdin (see the README) so the `npm ci` no-op still works',
 			type: 'boolean',
+		},
+		before: {
+			description: 'only consider `@types` versions published on or before this date (default: npm’s `before` config, or its `min-release-age`)',
+			placeholder: 'date',
+			type: 'string',
 		},
 		json: {
 			default: false,
@@ -82,6 +91,10 @@ const {
 	// keep stdout clean for `--json` consumers; an explicit `--help` still prints to stdout
 	usageOnError: 'stderr',
 });
+
+if (typeof beforeFlag !== 'undefined' && isNaN(Number(new Date(beforeFlag)))) {
+	errors.push('`--before` must be a valid date');
+}
 
 // pargs exits `1` on a bad option, which would read as "packages to remove"
 const handled = await help({ exit: false });
@@ -182,7 +195,7 @@ if (setup) {
 		toMove,
 		toRemain,
 		toRemove,
-	} = await getDelTa(cwd);
+	} = await getDelTa(cwd, await getBefore(cwd, beforeFlag));
 
 	const report = formatReport({
 		present,

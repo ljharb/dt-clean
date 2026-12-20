@@ -6,6 +6,7 @@ import { findPackageJSON } from 'module';
 import { mangleScopedPackage, typesPackageNameToRealName } from '@definitelytyped/utils';
 
 import hasTypes from 'hastypes';
+import releaseAgeExclude from '@npmcli/arborist/lib/release-age-exclude.js';
 import semver from 'semver';
 
 /** @import { DTPackage, Version } from './getDelTa.d.ts' */
@@ -27,7 +28,15 @@ function fromDTName(name) {
 }
 
 /** @type {typeof import('./getDelTa.d.ts')} */
-export default async function getDelTa(cwd = process.cwd()) {
+export default async function getDelTa(cwd = process.cwd(), options = {}) {
+	const { before, exclude = [] } = options;
+
+	// the cutoff only limits the `@types` lookup, so an excluded `@types` package resolves unrestricted, as in npm
+	/** @type {(dtName: DTPackage) => { before: string | undefined }} */
+	function lookupOptions(dtName) {
+		return { before: releaseAgeExclude.isReleaseAgeExcluded(dtName, exclude) ? undefined : before };
+	}
+
 	const packageJSONpath = join(cwd, 'package.json');
 	const anchor = pathToFileURL(packageJSONpath);
 
@@ -99,7 +108,7 @@ export default async function getDelTa(cwd = process.cwd()) {
 			}
 			// query the exact resolved version (a `major.minor` range can miss prerelease-only minors); a
 			// dependency whose lookup can't resolve is left alone rather than crashing the whole run
-			const shipsOwnTypes = await hasTypes(`${realName}@${version}`).catch(() => false) === true;
+			const shipsOwnTypes = await hasTypes(`${realName}@${version}`, lookupOptions(name)).catch(() => false) === true;
 			return /** @type {const} */ ([name, shipsOwnTypes]);
 		})
 		.toArray()).then((entries) => entries.filter(([, remove]) => remove).map(([name]) => name));
@@ -113,7 +122,7 @@ export default async function getDelTa(cwd = process.cwd()) {
 			if (version === null) {
 				return null;
 			}
-			const result = await hasTypes(`${name}@${version}`).catch(() => null);
+			const result = await hasTypes(`${name}@${version}`, lookupOptions(toDTName(name))).catch(() => null);
 			if (typeof result !== 'string') {
 				return null;
 			}

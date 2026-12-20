@@ -50,7 +50,14 @@ With `--update` (`-u`), `dt-clean` edits `package.json` in place - adding, movin
 - `--json`: print the result as JSON on stdout, and move the human-readable report to stderr. The object has `present`, `toAdd`, and `toMove` (each mapping a `@types/*` package name to its version range), `toRemain` (an array of the present `@types/*` package names that are kept, including any being moved), and `toRemove` (an array of the `@types/*` package names to remove). It also works with `--update` and `--auto`, and does not change the exit code.
 - `--setup`: idempotently wire (or upgrade) `dt-clean --auto` in a `dependencies` lifecycle script, without overwriting any script it did not author (see [Automatic cleanup](#automatic-cleanup)).
 - `--auto`: for use in a `dependencies` lifecycle script (run directly or via `npx`) - apply the changes like `--update` during `npm install`, but during `npm ci` only print what would change and exit `0`. Through `npx`, the script must pipe the command into stdin for the `npm ci` no-op to work (see [Automatic cleanup](#automatic-cleanup)).
+- `--before=<date>`: only consider `@types/*` versions published on or before this date (see [Registry cutoff](#registry-cutoff)). An invalid date is a usage error.
 - `--help`: show usage.
+
+### Registry cutoff
+
+`dt-clean` honors npm's [`before`](https://docs.npmjs.com/cli/using-npm/config#before) and [`min-release-age`](https://docs.npmjs.com/cli/using-npm/config#min-release-age) config, just like `npm install` does, so the `@types/*` versions it adds match what that install would pick. It reads them the way npm does - from `NPM_CONFIG_*` environment variables, and the project, user, and global `.npmrc` files - with npm's own precedence, including `before` winning over `min-release-age` from the same source. The `--before` option overrides all of these. As in npm, a `@types/*` package matching npm's [`min-release-age-exclude`](https://docs.npmjs.com/cli/using-npm/config#min-release-age-exclude) config (eg, `min-release-age-exclude[]=@types/*`) is exempt from the cutoff, including one set with `--before`.
+
+npm does not pass `before` or `min-release-age` from its command line on to lifecycle scripts ([npm/cli#10505](https://github.com/npm/cli/issues/10505)), so under `--auto`, `npm install --before=<date>` is invisible to `dt-clean`; set `before` (or `min-release-age`) in an `.npmrc` file or an `NPM_CONFIG_BEFORE` environment variable instead.
 
 ### Automatic cleanup
 

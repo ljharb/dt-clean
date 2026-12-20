@@ -1211,3 +1211,192 @@ test('bin: --auto on an unsupported node skips quietly instead of failing the in
 
 	t.end();
 });
+
+test('getDelTa: passes `before` to every `hastypes` lookup', async (t) => {
+	const dir = project(t, {
+		pkg: {
+			dependencies: { 'needs-dt': '^2.3.4' },
+			devDependencies: { '@types/shipsown': '^1.0.0', shipsown: '^1.0.0' },
+		},
+		installed: { 'needs-dt': '2.3.4', shipsown: '1.0.0' },
+	});
+
+	/** @type {[string, unknown][]} */
+	const calls = [];
+	/** @type {(specifier: string, options?: unknown) => Promise<boolean | string>} */
+	async function hasTypes(specifier, options) {
+		calls.push([specifier, options]);
+		return fakeHasTypes(specifier);
+	}
+	const getDelTa = await loadGetDelTa(hasTypes);
+
+	await getDelTa(dir, { before: '2025-01-01T00:00:00.000Z' });
+	t.deepEqual(
+		calls.sort(([a], [b]) => a.localeCompare(b)),
+		[
+			['needs-dt@2.3.4', { before: '2025-01-01T00:00:00.000Z' }],
+			['shipsown@1.0.0', { before: '2025-01-01T00:00:00.000Z' }],
+		],
+		'both the add and the remove lookups get the cutoff',
+	);
+
+	calls.length = 0;
+	await getDelTa(dir, { before: '2025-01-01T00:00:00.000Z', exclude: ['@types/needs-*'] });
+	t.deepEqual(
+		calls.sort(([a], [b]) => a.localeCompare(b)),
+		[
+			['needs-dt@2.3.4', { before: undefined }],
+			['shipsown@1.0.0', { before: '2025-01-01T00:00:00.000Z' }],
+		],
+		'a lookup whose `@types` package matches `min-release-age-exclude` is unpinned, like npm',
+	);
+
+	calls.length = 0;
+	await getDelTa(dir);
+	t.deepEqual(
+		calls.map(([, options]) => options),
+		[{ before: undefined }, { before: undefined }],
+		'with no cutoff, the lookups are unpinned',
+	);
+
+	t.end();
+});
+
+/**
+ * Points npm's user and global config at files that do not exist, and clears any `before` /
+ * `min-release-age` env config, so only the project's `.npmrc` can set the cutoff.
+ *
+ * @type {(t: Test, env?: Record<string, string | undefined>) => void}
+ */
+function isolateNpmConfig(t, env = {}) {
+	const configured = /^npm_config_(?:before|min[-_]release[-_]age|userconfig|globalconfig)$/i;
+	const names = [
+		...Object.keys(process.env).filter((name) => configured.test(name)),
+		...Object.keys(env),
+	];
+	const saved = new Map(names.map((name) => [name, process.env[name]]));
+	names.forEach((name) => {
+		delete process.env[name];
+	});
+
+	Object.assign(process.env, {
+		NPM_CONFIG_GLOBALCONFIG: join(tmpdir(), 'dt-clean-no-such-global-npmrc'),
+		NPM_CONFIG_USERCONFIG: join(tmpdir(), 'dt-clean-no-such-user-npmrc'),
+	});
+	Object.entries(env).forEach(([name, value]) => {
+		if (typeof value === 'string') {
+			process.env[name] = value;
+		}
+	});
+
+	t.teardown(() => {
+		delete process.env.NPM_CONFIG_GLOBALCONFIG;
+		delete process.env.NPM_CONFIG_USERCONFIG;
+		saved.forEach((value, name) => {
+			if (typeof value === 'string') {
+				process.env[name] = value;
+			} else {
+				delete process.env[name];
+			}
+		});
+	});
+}
+
+test('getBefore: loading npm config leaves this process’s env alone', async (t) => {
+	const { default: getBefore } = await import('#/getBefore');
+	isolateNpmConfig(t);
+	const dir = project(t, { pkg: {} });
+
+	const env = { ...process.env };
+	await getBefore(dir);
+	t.deepEqual({ ...process.env }, env, '`process.env` is unchanged');
+
+	t.end();
+});
+
+test('getBefore: an explicit date wins, and must be valid', async (t) => {
+	const { default: getBefore } = await import('#/getBefore');
+	const dir = project(t, { pkg: {} });
+	writeFileSync(join(dir, '.npmrc'), 'before=2024-01-01\n');
+
+	t.deepEqual(
+		await getBefore(dir, '2025-10-31'),
+		{ before: '2025-10-31T00:00:00.000Z', exclude: [] },
+		'returns the explicit date as an ISO string, over npm config',
+	);
+	await getBefore(dir, 'not a date').then(
+		() => t.fail('an invalid date resolves'),
+		(e) => {
+			t.ok(e instanceof TypeError, 'an invalid date rejects with a TypeError');
+			t.match(e.message, /valid date/, 'and says why');
+		},
+	);
+
+	t.end();
+});
+
+test('getBefore: reads npm’s `before` and `min-release-age` config', async (t) => {
+	const { default: getBefore } = await import('#/getBefore');
+
+	// indexed by a string variable so `camelcase` does not fire on npm's snake_cased env var
+	const EXECPATH = 'npm_execpath';
+
+	t.test('with no config', async (st) => {
+		isolateNpmConfig(st);
+		const dir = project(st, { pkg: {} });
+		st.deepEqual(await getBefore(dir), { before: undefined, exclude: [] }, 'there is no cutoff, and nothing excluded');
+	});
+
+	t.test('from the project `.npmrc`, outside of npm', async (st) => {
+		isolateNpmConfig(st, { [EXECPATH]: undefined });
+		const dir = project(st, { pkg: {} });
+		writeFileSync(join(dir, '.npmrc'), 'before=2025-03-04\n');
+		st.deepEqual(await getBefore(dir), { before: '2025-03-04T00:00:00.000Z', exclude: [] }, 'uses the project’s `before`');
+	});
+
+	t.test('from `min-release-age`, inside of npm', async (st) => {
+		isolateNpmConfig(st, { [EXECPATH]: join(tmpdir(), 'dt-clean-fake-npm', 'bin', 'npm-cli.js') });
+		const dir = project(st, { pkg: {} });
+		writeFileSync(join(dir, '.npmrc'), 'min-release-age=3\n');
+		const threeDays = 3 * 24 * 60 * 60 * 1000;
+		const started = Date.now();
+		const before = Number(new Date(/** @type {string} */ ((await getBefore(dir)).before)));
+		const finished = Date.now();
+		st.ok(before >= started - threeDays && before <= finished - threeDays, 'the cutoff is three days before the lookup');
+	});
+
+	t.test('with an env var over the project `.npmrc`', async (st) => {
+		isolateNpmConfig(st, { NPM_CONFIG_BEFORE: '2024-01-01' });
+		const dir = project(st, { pkg: {} });
+		writeFileSync(join(dir, '.npmrc'), 'min-release-age=3\nbefore=2025-03-04\n');
+		st.equal((await getBefore(dir)).before, '2024-01-01T00:00:00.000Z', 'npm’s precedence applies');
+	});
+
+	t.test('with `min-release-age-exclude`, even over an explicit date', async (st) => {
+		isolateNpmConfig(st);
+		const dir = project(st, { pkg: {} });
+		writeFileSync(join(dir, '.npmrc'), 'min-release-age=3\nmin-release-age-exclude[]=@types/*\nmin-release-age-exclude[]=@types/foo,@types/bar\n');
+		st.deepEqual(
+			await getBefore(dir, '2025-10-31'),
+			{ before: '2025-10-31T00:00:00.000Z', exclude: ['@types/*', '@types/foo', '@types/bar'] },
+			'returns npm’s flattened exclude list alongside the cutoff',
+		);
+	});
+
+	t.end();
+});
+
+test('bin: --before must be a valid date', (t) => {
+	const dir = project(t, { pkg: { devDependencies: { '@types/node': '^25.0.0' } } });
+
+	const invalid = runBin(['--before=nope', dir]);
+	t.equal(invalid.status, 64, 'an invalid date is a usage error');
+	t.equal(invalid.stdout, '', 'prints nothing on stdout');
+	t.match(invalid.stderr, /`--before` must be a valid date/, 'says why on stderr');
+
+	const valid = runBin(['--before=2025-10-31', dir]);
+	t.equal(valid.status, 0, 'a valid date runs normally');
+	t.match(valid.stdout, /@types\/node\s+present\s+keep/, 'and reports');
+
+	t.end();
+});

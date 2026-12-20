@@ -38,6 +38,8 @@
 	"homepage": "https://github.com/ljharb/dt-clean#readme",
 	"dependencies": {
 		"@definitelytyped/utils": "^0.2.0",
+		"@npmcli/arborist": "^10.0.5",
+		"@npmcli/config": "^11.2.1",
 		"es-errors": "^1.3.0",
 		"hastypes": "^4.0.6",
 		"pargs": "^1.8.1",

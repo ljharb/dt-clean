@@ -6,6 +6,12 @@
 		"types": [
 			"node",
 		],
+		// these packages ship only untyped JS, and their `@types` cover older majors
+		"paths": {
+			"@npmcli/arborist/lib/release-age-exclude.js": ["./types/npmcli-arborist-release-age-exclude.d.ts"],
+			"@npmcli/config": ["./types/npmcli-config.d.ts"],
+			"@npmcli/config/lib/definitions/index.js": ["./types/npmcli-config-definitions.d.ts"],
+		},
 	},
 	"exclude": [
 		"coverage",
