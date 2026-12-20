@@ -11,6 +11,7 @@
 			"@npmcli/arborist/lib/release-age-exclude.js": ["./types/npmcli-arborist-release-age-exclude.d.ts"],
 			"@npmcli/config": ["./types/npmcli-config.d.ts"],
 			"@npmcli/config/lib/definitions/index.js": ["./types/npmcli-config-definitions.d.ts"],
+			"pacote": ["./types/pacote.d.ts"],
 		},
 	},
 	"exclude": [

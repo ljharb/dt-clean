@@ -60,6 +60,7 @@
 		"in-publish": "^2.0.1",
 		"npm-high-impact": "^1.13.0",
 		"npmignore": "^0.3.6",
+		"pacote": "^22.0.2",
 		"safe-publish-latest": "^2.0.0",
 		"tape": "^5.10.3",
 		"typescript": "next"

@@ -4,6 +4,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 
 import { npmHighImpact } from 'npm-high-impact';
+import pacote from 'pacote';
 
 import getDelTa from '#/getDelTa';
 import hasTypes from 'hastypes';
@@ -19,6 +20,10 @@ const count = Number(REGISTRY_COUNT);
 const concurrency = Number(REGISTRY_CONCURRENCY);
 const shardIndex = Number(SHARD_INDEX);
 const shardTotal = Number(SHARD_TOTAL);
+
+// only versions published at least an hour ago: a version that `latest` points to can still be missing
+// from the packument that a lookup fetches moments later, so the newest publishes would race the registry
+const before = new Date(Date.now() - (60 * 60 * 1000)).toISOString();
 
 // the top `count` most-impactful packages, de-duplicated so no package is ever tested twice, then
 // round-robin-sharded so each matrix job gets a balanced, non-overlapping slice
@@ -50,14 +55,24 @@ async function withRetry(fn, attempts = 3) {
 
 /** @param {string} name */
 async function latestVersion(name) {
-	const res = await globalThis.fetch(`https://registry.npmjs.org/${name.replace('/', '%2f')}/latest`);
-	if (res.status === 404) {
-		throw new TakenDownError(`${name}: no longer published (registry responded 404)`);
+	// per call, so `manifest` reuses the packument fetched here without every packument staying in memory
+	const options = { before: new Date(before), packumentCache: new Map() };
+
+	let packument;
+	try {
+		packument = await pacote.packument(name, options);
+	} catch (e) {
+		if (e && typeof e === 'object' && 'code' in e && e.code === 'E404') {
+			throw new TakenDownError(`${name}: no longer published (registry responded 404)`);
+		}
+		throw e;
 	}
-	if (!res.ok) {
-		throw new Error(`registry responded ${res.status}`);
+	// an unpublished package still has a packument, but one with no versions or dist-tags
+	if (packument.time?.unpublished || !packument['dist-tags']?.latest) {
+		throw new TakenDownError(`${name}: no longer published (unpublished)`);
 	}
-	const { version } = /** @type {{ version: string }} */ (await res.json());
+
+	const { version } = await pacote.manifest(`${name}@latest`, options);
 	return version;
 }
 
@@ -71,7 +86,7 @@ async function check(t, name) {
 	let raw;
 	try {
 		version = await withRetry(() => latestVersion(name));
-		raw = await withRetry(() => hasTypes(`${name}@${version}`));
+		raw = await withRetry(() => hasTypes(`${name}@${version}`, { before }));
 	} catch (e) {
 		if (e instanceof TakenDownError) {
 			takenDown.push(name);
@@ -87,7 +102,7 @@ async function check(t, name) {
 	try {
 		writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'consumer', private: true, dependencies: { [name]: version } }));
 		writeFileSync(join(dir, 'tsconfig.json'), '{}');
-		({ toAdd } = await getDelTa(dir));
+		({ toAdd } = await getDelTa(dir, { before }));
 	} catch (e) {
 		t.fail(`${name}@${version}: getDelTa threw (${e instanceof Error ? e.message : e})`);
 		return;
@@ -106,6 +121,8 @@ async function check(t, name) {
 }
 
 test(`registry smoke: top ${count}, shard ${shardIndex + 1}/${shardTotal} (${names.length} packages)`, async (t) => {
+	t.comment(`only considering versions published on or before ${before}`);
+
 	let cursor = 0;
 	async function worker() {
 		while (cursor < names.length) {
